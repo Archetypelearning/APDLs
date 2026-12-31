@@ -1,0 +1,222 @@
+! Workbench Commands (APDL) under Solution. Output Search Prefix: my_.
+! ASME VIII-2 5.3.3.1 local strain check with literature CuCrZr inputs.
+! Material basis: UNIRRADIATED CuCrZr. Review applicability to the tube
+! material condition. Solver body temperatures for this macro are in deg C.
+! The inherited element scope is MAT 1-8 intersected with TYPE 1-16.
+!
+! Fursdon et al., Fusion Engineering and Design 147 (2019) 111234,
+! Part I, Table A5: CuCrZr true rupture strain vs temperature.
+! Fursdon et al., Part II (2020), Eq. (15) and accompanying text:
+! alpha_sl/(1+m2) = 1.97, a copper-based approximation for CuCrZr.
+! Linear interpolation of Table A5 is used over 20 to 400 deg C.
+!
+! Workbench inputs:
+! ARG4 = separate forming strain (decimal). Default 0 when applicable.
+! ARG7 = 1 when the unirradiated literature basis applies to the model.
+! ARG8 = 1 when the result file represents the intended local load cases.
+! Other ARG fields are unused. The usage limit is fixed at 1.0.
+!
+! At each saved state, the local check is (AS_ACC + ARG4)/eps_L <= 1.
+! AS_ACC retains the original sum of equivalent plastic-strain tensor
+! increments over the saved substeps. The nodal comparison field is
+! my_EoD_Governing_EQPL, at my_EoD_Governing_Node and my_EoD_Governing_Set.
+! Nodal extrapolation and result storage intervals affect this comparison.
+
+/POST1
+RSYS,0
+SET,LAST
+AS_CF=ARG4
+AS_ALLOW=1.0
+AS_TRIAX_COEFF=1.97
+my_EoD_Completed=0
+my_EoD_Usage=-1
+my_EoD_Margin=-1
+my_EoD_Failure_Flag=-1
+my_EoD_DataReady=0
+my_EoD_TemperatureValid=-1
+my_EoD_AssessmentQualified=0
+my_EoD_Governing_Node=0
+my_EoD_Governing_Set=0
+my_EoD_Governing_EQPL=0
+my_EoD_Governing_Eps_f=0
+my_EoD_Governing_TF=0
+my_EoD_Allowable=AS_ALLOW
+! Raw CuCrZr response is also reported before the assessment is enabled.
+ALLSEL,ALL
+ESEL,S,MAT,,1,8
+ESEL,R,TYPE,,1,16
+NSLE,S,CORNER
+*GET,AD_NN,NODE,0,COUNT
+*GET,AD_MAXN,NODE,0,NUM,MAX
+*DIM,AD_NODES,ARRAY,AD_NN
+*DIM,AD_EP,ARRAY,AD_MAXN
+*DIM,AD_VM,ARRAY,AD_MAXN
+*DIM,AD_TE,ARRAY,AD_MAXN
+AD_N=0
+*DO,AD_I,1,AD_NN
+ AD_N=NDNEXT(AD_N)
+ AD_NODES(AD_I)=AD_N
+*ENDDO
+*GET,AD_NS,ACTIVE,0,SET,NSET
+my_EoD_MaxEQPL=0
+my_EoD_MaxVonMises=0
+my_EoD_MaxTemperature=-1E30
+my_EoD_MinTemperature=1E30
+/NOPR
+*DO,AD_IS,1,AD_NS
+ SET,,,,,,,AD_IS
+ *VLEN,AD_MAXN
+ *VGET,AD_EP(1),NODE,1,EPPL,EQV
+ *VGET,AD_VM(1),NODE,1,S,EQV
+ *VGET,AD_TE(1),NODE,1,BFE,TEMP
+ *DO,AD_I,1,AD_NN
+  AD_N=AD_NODES(AD_I)
+  my_EoD_MaxEQPL=MAX(my_EoD_MaxEQPL,AD_EP(AD_N))
+  my_EoD_MaxVonMises=MAX(my_EoD_MaxVonMises,AD_VM(AD_N))
+  my_EoD_MaxTemperature=MAX(my_EoD_MaxTemperature,AD_TE(AD_N))
+  my_EoD_MinTemperature=MIN(my_EoD_MinTemperature,AD_TE(AD_N))
+ *ENDDO
+*ENDDO
+/GOPR
+my_EoD_Postprocessed=1
+my_EoD_NodeCount=AD_NN
+my_EoD_Nsets=AD_NS
+ALLSEL,ALL
+SET,LAST
+AS_READY=1
+*IF,ARG7,NE,1,THEN
+ AS_READY=0
+ /COM,Set ARG7=1 when the unirradiated CuCrZr basis applies.
+*ENDIF
+*IF,ARG8,NE,1,THEN
+ AS_READY=0
+ /COM,Set ARG8=1 when the intended local load cases are represented.
+*ENDIF
+*IF,AS_READY,EQ,1,THEN
+ my_EoD_TemperatureValid=1
+AS_BAD=0
+*IF,AS_CF,LT,0,THEN
+ *MSG,FATAL
+ Forming strain ARG4 must be nonnegative.
+*ENDIF
+*SET,AS_CUZR_LIM,
+*DIM,AS_CUZR_LIM,TABLE,5,1,1,TEMP
+AS_CUZR_LIM(1,0)=20,100,200,300,400
+AS_CUZR_LIM(1,1)=1.24,1.12,0.99,0.87,0.76
+AS_TMIN=20
+AS_TMAX=400
+my_EoD_DataReady=1
+*GET,AS_NS,ACTIVE,0,SET,NSET
+ALLSEL,ALL
+ESEL,S,MAT,,1,8
+ESEL,R,TYPE,,1,16
+CM,AS_CCE,ELEM
+NSLE,S,CORNER
+*GET,AS_NN,NODE,0,COUNT
+*IF,AS_NN,LE,0,THEN
+ *MSG,FATAL
+ ASME local-failure CuCrZr solid scope is empty.
+*ENDIF
+*GET,AS_NMAX,NODE,0,NUM,MAX
+*DIM,AS_NODES,ARRAY,AS_NN
+AS_N=0
+*DO,AS_I,1,AS_NN
+ AS_N=NDNEXT(AS_N)
+ AS_NODES(AS_I)=AS_N
+*ENDDO
+*DIM,AS_P1,ARRAY,AS_NMAX
+*DIM,AS_P2,ARRAY,AS_NMAX
+*DIM,AS_P3,ARRAY,AS_NMAX
+*DIM,AS_VM,ARRAY,AS_NMAX
+*DIM,AS_EX,ARRAY,AS_NMAX
+*DIM,AS_EY,ARRAY,AS_NMAX
+*DIM,AS_EZ,ARRAY,AS_NMAX
+*DIM,AS_GX,ARRAY,AS_NMAX
+*DIM,AS_GY,ARRAY,AS_NMAX
+*DIM,AS_GZ,ARRAY,AS_NMAX
+*DIM,AS_TE,ARRAY,AS_NMAX
+*DIM,AS_PREV,ARRAY,AS_NN,6
+*DIM,AS_ACC,ARRAY,AS_NN
+AS_UMAX=-1
+/NOPR
+*DO,AS_IS,1,AS_NS
+ SET,,,,,,,AS_IS
+ CMSEL,S,AS_CCE
+ NSLE,S,CORNER
+ *VLEN,AS_NMAX
+ *VGET,AS_P1(1),NODE,1,S,1
+ *VGET,AS_P2(1),NODE,1,S,2
+ *VGET,AS_P3(1),NODE,1,S,3
+ *VGET,AS_VM(1),NODE,1,S,EQV
+ *VGET,AS_EX(1),NODE,1,EPPL,X
+ *VGET,AS_EY(1),NODE,1,EPPL,Y
+ *VGET,AS_EZ(1),NODE,1,EPPL,Z
+ *VGET,AS_GX(1),NODE,1,EPPL,XY
+ *VGET,AS_GY(1),NODE,1,EPPL,YZ
+ *VGET,AS_GZ(1),NODE,1,EPPL,XZ
+ *VGET,AS_TE(1),NODE,1,BFE,TEMP
+ *DO,AS_I,1,AS_NN
+  AS_N=AS_NODES(AS_I)
+  AS_DX=AS_EX(AS_N)-AS_PREV(AS_I,1)
+  AS_DY=AS_EY(AS_N)-AS_PREV(AS_I,2)
+  AS_DZ=AS_EZ(AS_N)-AS_PREV(AS_I,3)
+  AS_DXY=AS_GX(AS_N)-AS_PREV(AS_I,4)
+  AS_DYZ=AS_GY(AS_N)-AS_PREV(AS_I,5)
+  AS_DXZ=AS_GZ(AS_N)-AS_PREV(AS_I,6)
+  AS_DP=SQRT((2.0/3.0)*(AS_DX**2+AS_DY**2+AS_DZ**2)+1.0/3.0*(AS_DXY**2+AS_DYZ**2+AS_DXZ**2))
+  AS_ACC(AS_I)=AS_ACC(AS_I)+AS_DP
+  AS_PREV(AS_I,1)=AS_EX(AS_N)
+  AS_PREV(AS_I,2)=AS_EY(AS_N)
+  AS_PREV(AS_I,3)=AS_EZ(AS_N)
+  AS_PREV(AS_I,4)=AS_GX(AS_N)
+  AS_PREV(AS_I,5)=AS_GY(AS_N)
+  AS_PREV(AS_I,6)=AS_GZ(AS_N)
+  AS_T=AS_TE(AS_N)
+  *IF,AS_T,LT,AS_TMIN,OR,AS_T,GT,AS_TMAX,THEN
+   my_EoD_TemperatureValid=0
+   *CYCLE
+  *ENDIF
+  AS_EPSLU=AS_CUZR_LIM(AS_T)
+  AS_TF=0
+  AS_DEMAND=AS_ACC(AS_I)+AS_CF
+  *IF,AS_VM(AS_N),GT,1E-6,THEN
+   AS_TF=(AS_P1(AS_N)+AS_P2(AS_N)+AS_P3(AS_N))/(3*AS_VM(AS_N))
+  *ELSE
+   *IF,AS_DEMAND,GT,1E-12,THEN
+    AS_BAD=1
+   *ENDIF
+  *ENDIF
+  AS_ARG=-AS_TRIAX_COEFF*(AS_TF-1.0/3.0)
+  AS_EL=AS_EPSLU*EXP(MAX(-600,MIN(600,AS_ARG)))
+  AS_U=AS_DEMAND/AS_EL
+  *IF,AS_U,GT,AS_UMAX,THEN
+   AS_UMAX=AS_U
+   my_EoD_Governing_Node=AS_N
+   my_EoD_Governing_Set=AS_IS
+   my_EoD_Governing_EQPL=AS_ACC(AS_I)
+   my_EoD_Governing_Eps_f=AS_EL
+   my_EoD_Governing_TF=AS_TF
+  *ENDIF
+ *ENDDO
+*ENDDO
+/GOPR
+my_EoD_NodeCount=AS_NN
+my_EoD_Nsets=AS_NS
+*IF,my_EoD_TemperatureValid,EQ,1,THEN
+ *IF,AS_BAD,EQ,0,THEN
+  my_EoD_Usage=AS_UMAX
+  my_EoD_Margin=AS_ALLOW-AS_UMAX
+  my_EoD_Failure_Flag=0
+  *IF,AS_UMAX,GT,AS_ALLOW,THEN
+   my_EoD_Failure_Flag=1
+  *ENDIF
+  my_EoD_Completed=1
+ *ENDIF
+*ENDIF
+*IF,my_EoD_TemperatureValid,EQ,0,THEN
+ /COM,Check incomplete. CuCrZr temperatures are outside the 20-400 C data range.
+*ENDIF
+! AssessmentQualified stays 0 until external material/load/mesh qualification.
+*ENDIF
+ALLSEL,ALL
+FINISH
